@@ -214,8 +214,9 @@ export function computeUnitStats(unit) {
  * 建立資料庫實例（支援 ':memory:' 或本機 JSON 檔案路徑）
  * @param {string} [dbPath=':memory:']
  */
-export function createDatabase(dbPath = ':memory:') {
+export function createDatabase(dbPath = ':memory:', options = {}) {
   const isMemory = !dbPath || dbPath === ':memory:';
+  const onSave = options && typeof options.onSave === 'function' ? options.onSave : null;
   let data;
 
   function save() {
@@ -229,6 +230,9 @@ export function createDatabase(dbPath = ':memory:') {
     try {
       fs.writeFileSync(tmpPath, serialized, 'utf8');
       fs.renameSync(tmpPath, dbPath);
+      if (onSave) {
+        onSave(serialized);
+      }
       return true;
     } catch (err) {
       try {

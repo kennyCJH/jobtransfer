@@ -54,6 +54,10 @@ decisions:
     context: "蘭潭國小處組微調：輔導處正名、增設特教組長與校長室（校長）交接單位"
     choice: "將全系統「輔導處/室」統一更名為「輔導處」，於輔導處增設「特教組長」（共 4 職），並於第 1 順位新增「🏛️ 校長室 → 校長」專屬交接單位（全校共 7 大處室／24 個交接單位），同時無損遷移現有 data/school-db.json"
     reason: "完全符合蘭潭國小實際組織命名與校長／特教組業務交接需求"
+  - id: "D12"
+    context: "多環境上線支援：GitHub Pages 靜態公開體驗版 ＋ Supabase Private Storage 零依賴雲端儲存 ＋ Render Free 部署藍圖"
+    choice: "在 js/api.js 內建 GitHub Pages 靜態體驗模式（localStorage），另新增 server/cloud-storage.mjs 以原生 fetch 串接 Supabase Private Storage 保存 db/school-db.json 與 uploads/* 原檔（經後端 RBAC 驗證下載），並補齊 package.json 與 render.yaml"
+    reason: "兼顧永久免費靜態體驗與 $0 免費額度雲端多人即時同步＋原檔持久化，維持零外部套件並通過 65/65 測試"
 
 team_execution:
   goal: "完成校園交接通 v2.0（登入登出密碼管理、多身份含雙重身份權限隔離、學校兩層大架構含輔導處/室、輕量校內主機版）並通過全套 TDD、獨立安全審查與 E2E 驗證"

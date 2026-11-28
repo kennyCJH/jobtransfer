@@ -28,6 +28,7 @@ const TEST_FILES = [
   'tests/file-parser.test.mjs',
   'tests/e2e-v2.test.mjs',
   'tests/static-demo.test.mjs',
+  'tests/cloud-storage.test.mjs',
 ];
 
 function collectJsFiles(dirRelative) {

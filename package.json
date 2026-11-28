@@ -1,0 +1,14 @@
+{
+  "name": "campus-handover-system",
+  "version": "2.1.0",
+  "description": "校園交接通 v2.1 — 臺灣嘉義市蘭潭國民小學（暨附設幼兒園）零依賴全校統一大架構業務交接系統",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node .agent/skills/project-delivery-cycle/scripts/verify-project.mjs"
+  }
+}

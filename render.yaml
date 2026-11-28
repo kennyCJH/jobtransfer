@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: campus-handover-system
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: "node server.mjs"
+    healthCheckPath: "/api/health"
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: NODE_VERSION
+        value: "20"
+      - key: SUPABASE_BUCKET
+        value: "handover-files"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

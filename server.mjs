@@ -34,6 +34,7 @@ import {
 import { DEMO_ACCOUNTS_HINT } from './server/seed.mjs';
 import { createDatabase } from './server/db.mjs';
 import { parseUploadedFile } from './server/file-parser.mjs';
+import { createCloudStorage } from './server/cloud-storage.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -381,6 +382,67 @@ function getMemoryAttachmentKey(unitId, storedName) {
   return `${sanitizePathSegment(unitId, 'unit')}/${storedName.trim()}`;
 }
 
+function getCloudAttachmentKey(unitId, storedName) {
+  if (!storedName || typeof storedName !== 'string') return null;
+  const cleanStored = storedName.trim();
+  if (
+    !cleanStored ||
+    cleanStored.includes('/') ||
+    cleanStored.includes('\\') ||
+    cleanStored.includes(':') ||
+    cleanStored.includes('\0') ||
+    cleanStored.startsWith('.')
+  ) {
+    return null;
+  }
+  return `uploads/${sanitizePathSegment(unitId, 'unit')}/${cleanStored}`;
+}
+
+/**
+ * 雲端冷啟動預載：若設定 SUPABASE_URL 與 SUPABASE_SERVICE_ROLE_KEY，
+ * 啟動伺服器前先確保 Private Bucket 存在並拉回最新 db/school-db.json 至本機快取路徑。
+ */
+export async function prepareCloudDatabase(options = {}) {
+  const rootDir = path.resolve(options.rootDir || __dirname);
+  const defaultDataDir = process.env.DATA_DIR
+    ? path.resolve(process.env.DATA_DIR)
+    : path.join(rootDir, 'data');
+  const dbPath = path.resolve(options.dbPath || path.join(defaultDataDir, 'school-db.json'));
+  const cloudStorage = options.cloudStorage || createCloudStorage();
+
+  if (!cloudStorage.isEnabled()) {
+    return { enabled: false, restored: false, needsInitialUpload: false, cloudStorage, dbPath };
+  }
+
+  await cloudStorage.ensureBucket();
+  const remoteBuf = await cloudStorage.downloadBuffer('db/school-db.json');
+  if (remoteBuf && remoteBuf.length > 0) {
+    const raw = remoteBuf.toString('utf8');
+    let parsed = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = null;
+    }
+    if (
+      parsed &&
+      parsed.schemaVersion === 2 &&
+      parsed.school &&
+      Array.isArray(parsed.departments) &&
+      Array.isArray(parsed.units) &&
+      Array.isArray(parsed.users)
+    ) {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+      const tmpPath = `${dbPath}.cloud.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, raw, 'utf8');
+      fs.renameSync(tmpPath, dbPath);
+      return { enabled: true, restored: true, needsInitialUpload: false, cloudStorage, dbPath };
+    }
+  }
+
+  return { enabled: true, restored: false, needsInitialUpload: true, cloudStorage, dbPath };
+}
+
 function decodeBase64File(contentBase64) {
   if (typeof contentBase64 !== 'string') {
     return { ok: false, error: '缺少檔案內容（contentBase64）。' };
@@ -446,12 +508,18 @@ function serveStaticFile(res, filePath, method) {
 export function createServer(options = {}) {
   const rootDir = path.resolve(options.rootDir || __dirname);
   const isMemoryDb = options.dbPath === ':memory:';
+  const defaultDataDir = process.env.DATA_DIR
+    ? path.resolve(process.env.DATA_DIR)
+    : path.join(rootDir, 'data');
   const dbPath = isMemoryDb
     ? ':memory:'
-    : path.resolve(options.dbPath || path.join(rootDir, 'data', 'school-db.json'));
+    : path.resolve(options.dbPath || path.join(defaultDataDir, 'school-db.json'));
   const uploadsDir = isMemoryDb
     ? null
     : path.resolve(options.uploadsDir || path.join(path.dirname(dbPath), 'uploads'));
+  const cloudStorage =
+    options.cloudStorage ||
+    (isMemoryDb ? createCloudStorage({ url: '', serviceRoleKey: '' }) : createCloudStorage());
   const memoryAttachments = new Map(); // 供 :memory: 測試環境暫存附件 Buffer
   const sessionTtlMs =
     typeof options.sessionTtlMs === 'number' && options.sessionTtlMs > 0
@@ -504,10 +572,28 @@ export function createServer(options = {}) {
     loginFailuresMap.delete(key);
   }
 
-  const db = createDatabase(dbPath);
+  const db = createDatabase(dbPath, {
+    onSave: cloudStorage.isEnabled()
+      ? (serialized) => {
+          cloudStorage.syncDbQueued(serialized);
+        }
+      : null
+  });
   const sessionStore = createSessionStore({ ttlMs: sessionTtlMs });
 
   async function handleApiRequest(req, res, pathname, method) {
+    const segments = pathname.split('/').filter(Boolean); // e.g. ['api', 'auth', 'login']
+
+    // 唯讀健康檢查端點（供雲端平台如 Render Health Check 偵測，不含任何機敏資訊）
+    if (segments[1] === 'health' && segments.length === 2 && method === 'GET') {
+      sendJson(res, 200, {
+        ok: true,
+        storage: cloudStorage.isEnabled() ? 'supabase' : 'local',
+        version: '2.1'
+      });
+      return;
+    }
+
     const isMutating = method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE';
     if (isMutating && !hasValidCsrfProtection(req)) {
       sendJson(res, 403, {
@@ -517,7 +603,6 @@ export function createServer(options = {}) {
       return;
     }
 
-    const segments = pathname.split('/').filter(Boolean); // e.g. ['api', 'auth', 'login']
     const auth = getAuthenticatedSession(req, sessionStore, db);
 
     // ------------------------------------------------------------------------
@@ -815,12 +900,37 @@ export function createServer(options = {}) {
           }
           try {
             const stat = fs.statSync(targetPath);
-            if (!stat.isFile()) {
-              sendJson(res, 404, { ok: false, error: '找不到附件實體檔案。' });
+            if (stat.isFile()) {
+              fileBuf = fs.readFileSync(targetPath);
+            }
+          } catch {
+            fileBuf = null;
+          }
+
+          if (!fileBuf && cloudStorage.isEnabled()) {
+            const cloudKey = getCloudAttachmentKey(unitId, storedName);
+            if (!cloudKey) {
+              sendJson(res, 403, { ok: false, error: '拒絕存取不合法的雲端附件路徑。' });
               return;
             }
-            fileBuf = fs.readFileSync(targetPath);
-          } catch {
+            try {
+              fileBuf = await cloudStorage.downloadBuffer(cloudKey);
+              if (fileBuf) {
+                // 回補本機快取加速下次下載（失敗不影響回傳）
+                try {
+                  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+                  fs.writeFileSync(targetPath, fileBuf);
+                } catch {
+                  // ignore local cache error
+                }
+              }
+            } catch {
+              sendJson(res, 502, { ok: false, error: '自雲端儲存空間讀取附件失敗，請稍後再試。' });
+              return;
+            }
+          }
+
+          if (!fileBuf) {
             sendJson(res, 404, { ok: false, error: '附件檔案已遺失或無法讀取。' });
             return;
           }
@@ -967,6 +1077,7 @@ export function createServer(options = {}) {
             getParserTypeLabel(parseResult.parserType, parseResult.ext || safeExt);
 
           let writtenDiskPath = null;
+          let uploadedCloudKey = null;
           try {
             if (isMemoryDb) {
               memoryAttachments.set(memKey, decoded.buffer);
@@ -978,6 +1089,19 @@ export function createServer(options = {}) {
               fs.mkdirSync(path.dirname(targetPath), { recursive: true });
               fs.writeFileSync(targetPath, decoded.buffer);
               writtenDiskPath = targetPath;
+
+              if (cloudStorage.isEnabled()) {
+                const cloudKey = getCloudAttachmentKey(unitId, storedName);
+                if (!cloudKey) {
+                  throw new Error('無效的雲端附件路徑');
+                }
+                await cloudStorage.uploadBuffer(
+                  cloudKey,
+                  decoded.buffer,
+                  mimeType || parseResult.mimeType || 'application/octet-stream'
+                );
+                uploadedCloudKey = cloudKey;
+              }
             }
 
             const attResult = db.addAttachment(unitId, {
@@ -1005,6 +1129,9 @@ export function createServer(options = {}) {
               } else if (isMemoryDb) {
                 memoryAttachments.delete(memKey);
               }
+              if (uploadedCloudKey && cloudStorage.isEnabled()) {
+                await cloudStorage.deleteObject(uploadedCloudKey).catch(() => {});
+              }
               sendJson(res, 400, {
                 ok: false,
                 error: (attResult && attResult.error) || '儲存附件紀錄失敗。'
@@ -1023,6 +1150,9 @@ export function createServer(options = {}) {
               }
             } else if (isMemoryDb) {
               memoryAttachments.delete(memKey);
+            }
+            if (uploadedCloudKey && cloudStorage.isEnabled()) {
+              await cloudStorage.deleteObject(uploadedCloudKey).catch(() => {});
             }
             sendJson(res, 500, { ok: false, error: '儲存上傳檔案時發生伺服器寫入錯誤。' });
             return;
@@ -1080,6 +1210,12 @@ export function createServer(options = {}) {
                 fs.unlinkSync(diskFile);
               } catch {
                 // 檔案若已不存在則靜默忽略
+              }
+            }
+            if (cloudStorage.isEnabled()) {
+              const cloudKey = getCloudAttachmentKey(unitId, storedName);
+              if (cloudKey) {
+                await cloudStorage.deleteObject(cloudKey).catch(() => {});
               }
             }
           }
@@ -1473,6 +1609,13 @@ export function createServer(options = {}) {
           }
 
           if (method === 'DELETE') {
+            const existingUnitForCleanup = db.getUnitById(targetUnitId);
+            const cloudKeysToClean =
+              existingUnitForCleanup && Array.isArray(existingUnitForCleanup.attachments)
+                ? existingUnitForCleanup.attachments
+                    .map((a) => getCloudAttachmentKey(targetUnitId, a && a.storedName))
+                    .filter(Boolean)
+                : [];
             const result = db.deleteUnit(targetUnitId);
             if (!result || !result.ok) {
               sendJson(res, (result && result.status) || 400, {
@@ -1481,7 +1624,7 @@ export function createServer(options = {}) {
               });
               return;
             }
-            // 同步清理該組已上傳附件目錄或記憶體附件，不留孤兒檔
+            // 同步清理該組已上傳附件目錄、記憶體附件或雲端附件，不留孤兒檔
             const safeUnitFolder = sanitizePathSegment(targetUnitId, 'unit');
             if (isMemoryDb) {
               const prefix = `${safeUnitFolder}/`;
@@ -1498,6 +1641,11 @@ export function createServer(options = {}) {
                 } catch {
                   // 目錄不存在時靜默忽略
                 }
+              }
+              if (cloudStorage.isEnabled() && cloudKeysToClean.length > 0) {
+                await Promise.all(
+                  cloudKeysToClean.map((k) => cloudStorage.deleteObject(k).catch(() => {}))
+                );
               }
             }
             sendJson(res, 200, { ok: true });
@@ -1553,6 +1701,7 @@ export function createServer(options = {}) {
   // 附掛參考供進階測試觀察（不暴露外部路由）
   server.db = db;
   server.sessionStore = sessionStore;
+  server.cloudStorage = cloudStorage;
 
   return server;
 }
@@ -1571,15 +1720,45 @@ const isDirectRun = (() => {
 if (isDirectRun) {
   const port = Number(process.env.PORT) || 3000;
   const host = process.env.HOST || '127.0.0.1';
-  const server = createServer();
-  server.listen(port, host, () => {
-    // eslint-disable-next-line no-console
-    console.log(`🏫 校園交接通 v2.0 校內伺服器已啟動：http://${host}:${port}`);
-    if (host === '127.0.0.1' || host === 'localhost') {
-      // eslint-disable-next-line no-console
-      console.log("🌐 若需開放校內其他電腦連網共用，請以 $env:HOST='0.0.0.0'; node server.mjs（macOS/Linux：HOST=0.0.0.0 node server.mjs）啟動。");
+  (async () => {
+    const prep = await prepareCloudDatabase();
+    const server = createServer({
+      dbPath: prep.dbPath,
+      cloudStorage: prep.cloudStorage
+    });
+    if (prep.enabled && prep.needsInitialUpload && fs.existsSync(prep.dbPath)) {
+      const initialRaw = fs.readFileSync(prep.dbPath, 'utf8');
+      await prep.cloudStorage.syncDbQueued(initialRaw);
+      await prep.cloudStorage.flushPendingSync();
     }
+
+    const gracefulShutdown = async () => {
+      if (prep.enabled) {
+        await prep.cloudStorage.flushPendingSync().catch(() => {});
+      }
+      server.close(() => process.exit(0));
+    };
+    process.on('SIGTERM', gracefulShutdown);
+    process.on('SIGINT', gracefulShutdown);
+
+    server.listen(port, host, () => {
+      // eslint-disable-next-line no-console
+      console.log(`🏫 校園交接通 v2.1 伺服器已啟動：http://${host}:${port}`);
+      if (prep.enabled) {
+        // eslint-disable-next-line no-console
+        console.log(
+          `☁️ 雲端儲存模式已啟用（Supabase Private Bucket: ${prep.cloudStorage.bucket}，資料庫${prep.restored ? '已從雲端還原' : '已初始化並同步至雲端'}）。`
+        );
+      } else if (host === '127.0.0.1' || host === 'localhost') {
+        // eslint-disable-next-line no-console
+        console.log("🌐 若需開放校內其他電腦連網共用，請以 $env:HOST='0.0.0.0'; node server.mjs（macOS/Linux：HOST=0.0.0.0 node server.mjs）啟動。");
+      }
+      // eslint-disable-next-line no-console
+      console.log('💡 請以瀏覽器開啟上述網址登入使用（按 Ctrl+C 可安全關閉伺服器）。');
+    });
+  })().catch((err) => {
     // eslint-disable-next-line no-console
-    console.log('💡 請以瀏覽器開啟上述網址登入使用（按 Ctrl+C 可安全關閉伺服器）。');
+    console.error('[校園交接通] 啟動失敗：', err && err.message ? err.message : err);
+    process.exit(1);
   });
 }
