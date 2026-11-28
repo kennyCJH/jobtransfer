@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>臺灣嘉義市蘭潭國民小學 — 115 學年度業務交接系統</title>
+  <link rel="stylesheet" href="styles/main.css">
+  <script defer src="js/templates.js"></script>
+  <script defer src="js/store.js"></script>
+  <script defer src="js/api.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <!-- ========================================================================
+       視圖一：登入頁面（未登入時顯示，列印時隱藏）
+       ======================================================================== -->
+  <section id="login-view" class="login-screen no-print" aria-label="校園交接通登入">
+    <div class="login-shell">
+      <div class="login-hero">
+        <div class="login-logo" aria-hidden="true">🏫</div>
+        <h1 class="login-brand">蘭潭國小業務交接系統 <span class="version-pill">115學年度</span></h1>
+        <p id="login-school-subtitle" class="login-subtitle">臺灣嘉義市蘭潭國民小學（暨附設幼兒園）全校統一架構業務交接系統</p>
+        <p class="login-tagline">依處室與組別分級隔離權限，支援雙重身份同步交接、監交核閱與 A4 正式簽收單。</p>
+      </div>
+
+      <!-- 若使用者直接以 file:// 雙擊開啟時的親切啟動提醒 -->
+      <div id="file-protocol-alert" class="protocol-alert" hidden role="alert">
+        <strong>💡 提醒：v2.0 多人權限版需透過本機伺服器啟動</strong>
+        <p>偵測到您目前以本機檔案（<code>file://</code>）開啟，無法連接帳號登入與校內資料庫。請於專案資料夾開啟終端機執行 <code>node server.mjs</code>，再用瀏覽器前往 <code>http://localhost:3000</code> 即可使用。</p>
+      </div>
+
+      <div class="login-grid">
+        <!-- 左側登入表單 -->
+        <div class="card login-card">
+          <h2 class="card-title">🔐 校內帳號登入</h2>
+          <p class="card-hint">請輸入系統管理者發放的帳號與密碼，登入後即可查看您所屬處室／組別的交接資料。</p>
+
+          <div id="login-error" class="form-error-box" hidden role="alert"></div>
+
+          <form id="form-login" class="form-stack" style="margin-top: 16px;">
+            <label class="form-field">
+              <span class="field-label">登入帳號</span>
+              <input type="text" id="login-username" name="username" autocomplete="username" required placeholder="請輸入帳號（例如：admin）">
+            </label>
+
+            <label class="form-field">
+              <span class="field-label">登入密碼</span>
+              <input type="password" id="login-password" name="password" autocomplete="current-password" required placeholder="請輸入密碼">
+            </label>
+
+            <button type="submit" id="btn-login-submit" class="btn btn-primary btn-lg" style="width: 100%; margin-top: 4px;">
+              登入校園交接通
+            </button>
+          </form>
+
+          <p class="login-privacy-note">
+            🔒 密碼採加密雜湊儲存於校內主機本機資料庫，不上傳任何外部雲端。
+          </p>
+        </div>
+
+        <!-- 右側開箱示範帳號速查卡 -->
+        <div class="card demo-card">
+          <div class="demo-card-head">
+            <h2 class="card-title">✨ 開箱示範帳號速查</h2>
+            <span class="badge badge-category">點一下自動帶入</span>
+          </div>
+          <p class="card-hint">初次體驗可點選下方任一角色快速帶入帳號密碼，體驗不同職級與雙重身份權限視角：</p>
+          <div id="demo-accounts-list" class="demo-account-list"></div>
+          <p class="demo-security-tip">
+            ⚠️ 正式導入全校使用前，請務必由「系統管理者」變更預設密碼並建立正式校內帳號。
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       視圖二：登入後的學校統一大架構工作台
+       ======================================================================== -->
+  <div id="app-view" class="app-view" hidden>
+    <!-- 頂部導覽列（列印時隱藏） -->
+    <header class="app-header no-print">
+      <div class="header-inner-full">
+        <div class="brand-block">
+          <button type="button" id="btn-mobile-sidebar" class="btn-sidebar-toggle" aria-label="開啟處室與組別選單" aria-expanded="false">
+            ☰
+          </button>
+          <div class="brand-badge" aria-hidden="true">🏫</div>
+          <div class="brand-text-wrap">
+            <div class="brand-title-row">
+              <h1 id="header-school-name" class="brand-title">校園交接通</h1>
+              <span id="header-academic-year" class="year-pill">115學年度</span>
+            </div>
+            <p class="brand-subtitle">國中小・幼兒園全校統一大架構業務交接系統</p>
+          </div>
+        </div>
+
+        <div class="user-bar">
+          <div class="user-info-block">
+            <div class="user-name-line">
+              <span class="user-greeting">👤 <strong id="header-user-name">—</strong></span>
+              <span id="sync-status" class="save-indicator" aria-live="polite">☁️ 已同步校內伺服器</span>
+            </div>
+            <div id="header-identities" class="identity-badges" aria-label="目前具備的職務身份"></div>
+          </div>
+
+          <div class="user-actions">
+            <button type="button" id="btn-open-change-password" class="btn btn-secondary btn-sm">
+              🔑 修改密碼
+            </button>
+            <button type="button" id="btn-logout" class="btn btn-secondary btn-sm">
+              🚪 登出
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 手機版側邊欄遮罩 -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop no-print" hidden></div>
+
+    <!-- 雙欄主工作台 -->
+    <div class="app-shell">
+      <!-- 左側學校兩層大架構側邊欄（列印時隱藏） -->
+      <aside id="app-sidebar" class="sidebar no-print" aria-label="學校處室與組別導覽">
+        <div class="sidebar-section">
+          <div class="sidebar-section-label">工作台視角</div>
+          <div class="sidebar-shortcuts">
+            <button type="button" id="nav-btn-overview" class="sidebar-nav-item" data-view="overview" hidden>
+              <span>📊 全校／本處室進度總覽</span>
+            </button>
+            <button type="button" id="nav-btn-admin" class="sidebar-nav-item" data-view="admin" hidden>
+              <span>⚙️ 系統管理中心</span>
+              <span class="sidebar-tag-admin">管理者</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="sidebar-section sidebar-tree-section">
+          <div class="sidebar-section-head">
+            <span class="sidebar-section-label">🏛️ 處室與組別清單</span>
+            <span id="sidebar-visible-count" class="sidebar-count-pill">0 組</span>
+          </div>
+          <p class="sidebar-hint">僅顯示您有權限查看與交接的處室組別；具雙重身份者可隨時跨處室切換。</p>
+          <nav id="sidebar-dept-tree" class="dept-tree" aria-label="處室與組別樹狀選單"></nav>
+        </div>
+      </aside>
+
+      <!-- 右側主內容區 -->
+      <main class="workspace-main">
+        <!-- ==================================================================
+             子視圖 A：全校／本處室進度總覽（校長／系統管理者／主任可見）
+             ================================================================== -->
+        <section id="view-overview" class="workspace-view no-print" hidden aria-label="全校或本處室進度總覽">
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h2 id="overview-title" class="card-title">📊 交接進度總覽</h2>
+                <p class="card-hint">一眼掌握管轄範圍內所有處室與組別的完成度、待辦急件與監交核閱狀態，點選任一組別即可進入查看或核閱。</p>
+              </div>
+              <button type="button" id="btn-refresh-overview" class="btn btn-secondary btn-sm">
+                🔄 重新整理進度
+              </button>
+            </div>
+
+            <div id="overview-kpi-grid" class="stats-grid overview-kpi-grid"></div>
+          </div>
+
+          <div id="overview-dept-groups" class="overview-dept-groups"></div>
+        </section>
+
+        <!-- ==================================================================
+             子視圖 B：單一組別業務交接工作區
+             ================================================================== -->
+        <section id="view-unit" class="workspace-view" hidden aria-label="組別交接工作區">
+          <!-- 組別標題與快捷操作列（列印時隱藏） -->
+          <div class="card unit-banner-card no-print">
+            <div class="unit-banner-top">
+              <div>
+                <div class="unit-breadcrumb">
+                  <span id="unit-dept-badge" class="badge badge-category">🏫 處室</span>
+                  <span id="unit-review-badge" class="badge">⏳ 待核閱</span>
+                </div>
+                <h2 id="unit-name-heading" class="unit-heading">請選擇組別</h2>
+                <p id="unit-desc-text" class="card-hint"></p>
+              </div>
+
+              <div class="unit-quick-actions">
+                <button type="button" id="btn-export-json" class="btn btn-secondary btn-sm">
+                  📤 匯出本組 (.json)
+                </button>
+                <button type="button" id="btn-import-json" class="btn btn-secondary btn-sm">
+                  📥 匯入本組 (.json)
+                </button>
+                <input type="file" id="input-import-file" accept=".json,application/json" hidden>
+                <button type="button" id="btn-print-quick" class="btn btn-accent btn-sm">
+                  🖨️ 列印簽收單
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 組別基本資料與交接人員指定（列印時隱藏） -->
+          <section class="card meta-card no-print" aria-labelledby="meta-heading">
+            <div class="card-header-row">
+              <div>
+                <h3 id="meta-heading" class="card-title">📋 本組交接基本資料與交接人員指定</h3>
+                <p class="card-hint">指定校內同仁為「移交人」或「接任人」後，該同仁登入即可存取本組清冊；記得按「儲存基本資料」同步至伺服器。</p>
+              </div>
+              <button type="button" id="btn-toggle-meta" class="btn btn-ghost btn-sm" aria-expanded="true" aria-controls="meta-form-body">
+                收合資料
+              </button>
+            </div>
+
+            <form id="form-unit-meta">
+              <div id="meta-form-body" class="meta-form-grid">
+                <label class="form-field">
+                  <span class="field-label">職務／業務名稱</span>
+                  <input type="text" id="meta-roleName" name="roleName" placeholder="例如：教務處－教學組">
+                </label>
+
+                <label class="form-field">
+                  <span class="field-label">指定移交人帳號（授權交接）</span>
+                  <select id="meta-outgoingUserId" name="outgoingUserId">
+                    <option value="">（未指定校內帳號）</option>
+                  </select>
+                </label>
+
+                <label class="form-field">
+                  <span class="field-label">移交人顯示姓名</span>
+                  <input type="text" id="meta-outgoingPerson" name="outgoingPerson" placeholder="選擇帳號會自動帶入，也可手動填寫">
+                </label>
+
+                <label class="form-field">
+                  <span class="field-label">預計交接日期</span>
+                  <input type="date" id="meta-handoverDate" name="handoverDate">
+                </label>
+
+                <label class="form-field">
+                  <span class="field-label">指定接任人帳號（授權交接）</span>
+                  <select id="meta-incomingUserId" name="incomingUserId">
+                    <option value="">（未指定校內帳號）</option>
+                  </select>
+                </label>
+
+                <label class="form-field">
+                  <span class="field-label">接任人顯示姓名</span>
+                  <input type="text" id="meta-incomingPerson" name="incomingPerson" placeholder="選擇帳號會自動帶入，也可手動填寫">
+                </label>
+
+                <label class="form-field form-field-full">
+                  <span class="field-label">給接任同仁的整體提醒與交接備註</span>
+                  <textarea id="meta-notes" name="notes" rows="2" placeholder="例如：開學前最關鍵的申報期限、紙本與電子檔位置、交接後聯絡方式..."></textarea>
+                </label>
+
+                <div class="form-field-full meta-submit-row">
+                  <span id="meta-dirty-hint" class="card-hint"></span>
+                  <button type="submit" id="btn-save-meta" class="btn btn-primary">
+                    💾 儲存基本資料
+                  </button>
+                </div>
+              </div>
+            </form>
+          </section>
+
+          <!-- 校長／主任監交核閱簽核卡片（列印時隱藏，另會顯示在正式簽收單中） -->
+          <section class="card review-card no-print" aria-labelledby="review-heading">
+            <div class="card-header-row">
+              <div>
+                <h3 id="review-heading" class="card-title">✍️ 監交核閱與主管批示</h3>
+                <p id="review-status-summary" class="card-hint">目前狀態：待核閱</p>
+              </div>
+              <span id="review-role-note" class="template-pill">由校長／處室主任核閱</span>
+            </div>
+
+            <div id="review-readonly-box" class="review-readonly-box" hidden>
+              <p id="review-readonly-note" style="margin: 0;"></p>
+            </div>
+
+            <form id="form-unit-review" class="review-form" hidden>
+              <label class="form-field form-field-sm">
+                <span class="field-label">核閱結果</span>
+                <select id="review-status">
+                  <option value="pending">⏳ 待核閱</option>
+                  <option value="reviewed">✅ 已核閱通過</option>
+                  <option value="needs_revision">🔁 需補充修正</option>
+                </select>
+              </label>
+
+              <label class="form-field form-field-grow">
+                <span class="field-label">監交批示與補充意見</span>
+                <input type="text" id="review-note" placeholder="例如：清冊與鑰匙點交無誤，准予核備；或請補齊特教移交清單">
+              </label>
+
+              <div class="form-submit-wrap">
+                <button type="submit" class="btn btn-primary">✍️ 儲存核閱結果</button>
+              </div>
+            </form>
+          </section>
+
+          <!-- 進度儀表板（列印時隱藏） -->
+          <section id="dashboard-section" class="card dashboard-card no-print" aria-label="本組交接進度儀表板">
+            <div class="dashboard-top">
+              <div>
+                <h3 class="card-title">📊 本組交接進度</h3>
+                <p id="dashboard-summary-text" class="card-hint">載入中...</p>
+              </div>
+              <div class="progress-big-num">
+                <span id="stat-progress-percent">0</span>%
+              </div>
+            </div>
+
+            <div class="progress-track" role="progressbar" id="dashboard-progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="交接完成度">
+              <div id="dashboard-progress-fill" class="progress-fill" style="width: 0%"></div>
+            </div>
+
+            <div class="stats-grid">
+              <div class="stat-box">
+                <span class="stat-label">📋 總項目數</span>
+                <strong id="stat-total" class="stat-value">0</strong>
+              </div>
+              <div class="stat-box stat-done">
+                <span class="stat-label">✅ 已完成</span>
+                <strong id="stat-done" class="stat-value">0</strong>
+              </div>
+              <div class="stat-box stat-doing">
+                <span class="stat-label">🔄 交接中</span>
+                <strong id="stat-doing" class="stat-value">0</strong>
+              </div>
+              <div class="stat-box stat-todo">
+                <span class="stat-label">⏳ 待處理</span>
+                <strong id="stat-todo" class="stat-value">0</strong>
+              </div>
+              <div id="stat-urgent-box" class="stat-box stat-urgent">
+                <span class="stat-label">🔥 必做急件未完成</span>
+                <strong id="stat-high-pending" class="stat-value">0</strong>
+              </div>
+            </div>
+
+            <div class="assets-progress-bar">
+              <span>🔑 系統與實體物品點交進度：</span>
+              <strong id="stat-assets-progress">0 / 0 項已點交</strong>
+            </div>
+          </section>
+
+          <!-- 五大分頁導覽列（列印時隱藏） -->
+          <nav class="tabs-nav no-print" role="tablist" aria-label="業務交接分頁">
+            <button type="button" class="tab-btn active" role="tab" id="tab-btn-tasks" data-tab="tasks" aria-selected="true" aria-controls="panel-tasks">
+              <span>✅ 交接清冊</span>
+              <span id="badge-tasks" class="tab-badge">0</span>
+            </button>
+            <button type="button" class="tab-btn" role="tab" id="tab-btn-calendar" data-tab="calendar" aria-selected="false" aria-controls="panel-calendar">
+              <span>📅 學年行事曆提醒</span>
+              <span id="badge-calendar" class="tab-badge">0</span>
+            </button>
+            <button type="button" class="tab-btn" role="tab" id="tab-btn-assets" data-tab="assets" aria-selected="false" aria-controls="panel-assets">
+              <span>🔑 系統與物品清點</span>
+              <span id="badge-assets" class="tab-badge">0/0</span>
+            </button>
+            <button type="button" class="tab-btn" role="tab" id="tab-btn-contacts" data-tab="contacts" aria-selected="false" aria-controls="panel-contacts">
+              <span>📞 重要聯絡窗口</span>
+              <span id="badge-contacts" class="tab-badge">0</span>
+            </button>
+            <button type="button" class="tab-btn" role="tab" id="tab-btn-summary" data-tab="summary" aria-selected="false" aria-controls="panel-summary">
+              <span>🖨️ 交接總覽與列印</span>
+            </button>
+          </nav>
+
+          <!-- 分頁一：交接清冊（含智慧上傳辨識、預覽微調與參考附件） -->
+          <section id="panel-tasks" class="tab-panel active no-print" role="tabpanel" aria-labelledby="tab-btn-tasks">
+            <!-- 個人處組專屬：上傳各式檔案自動辨識編成交接項目 -->
+            <div id="file-import-card" class="card file-import-card no-print">
+              <div class="card-header-row">
+                <div>
+                  <div class="unit-breadcrumb">
+                    <span class="badge badge-category">♾️ 每組交接項目不限數量</span>
+                    <span class="badge review-badge-reviewed">🔒 100% 校內本機辨識，個資不外流</span>
+                  </div>
+                  <h3 class="card-title">📎 上傳各式檔案，自動辨識編成交接項目</h3>
+                  <p class="card-hint">將業務計畫、名冊、清點表、簡報、PDF、文字檔或圖片直接拖進下方框框，系統會自動拆出交接重點，微調後即可一鍵批次加入清冊。</p>
+                </div>
+                <button type="button" id="btn-toggle-file-import" class="btn btn-ghost btn-sm" aria-expanded="true" aria-controls="file-import-body">
+                  收合上傳區
+                </button>
+              </div>
+
+              <div id="file-import-body" class="file-import-body">
+                <!-- 拖曳／選檔區（具編輯權限才顯示） -->
+                <div id="file-upload-controls">
+                  <div id="file-dropzone" class="dropzone" tabindex="0" role="button" aria-label="點擊選取或拖曳檔案至此自動辨識">
+                    <div class="dropzone-icon" aria-hidden="true">📂</div>
+                    <div class="dropzone-title">把檔案拖曳到這裡，或點一下選取多個檔案</div>
+                    <div class="dropzone-sub">單檔上限 20MB，可一次選取多份不同格式檔案同步辨識</div>
+                    <div class="format-chips" aria-label="支援格式">
+                      <span class="format-chip">Word (.docx)</span>
+                      <span class="format-chip">Excel (.xlsx/.csv)</span>
+                      <span class="format-chip">簡報 (.pptx)</span>
+                      <span class="format-chip">ODF (.odt/.ods/.odp)</span>
+                      <span class="format-chip">PDF (.pdf)</span>
+                      <span class="format-chip">文字 / Markdown / 網頁 / JSON</span>
+                      <span class="format-chip">圖片與參考附件</span>
+                    </div>
+                  </div>
+                  <input type="file" id="input-smart-files" multiple hidden>
+
+                  <div class="file-upload-options">
+                    <label class="checkbox-inline">
+                      <input type="checkbox" id="chk-save-attachment" checked>
+                      <span>同時保留原始檔案作為本組參考附件（方便接任同仁隨時下載查看）</span>
+                    </label>
+                    <button type="button" id="btn-pick-smart-files" class="btn btn-secondary btn-sm">
+                      📁 選擇檔案上傳辨識
+                    </button>
+                  </div>
+
+                  <div id="file-parse-progress" class="parse-progress-banner" hidden aria-live="polite"></div>
+                </div>
+
+                <!-- 辨識預覽與微調區 -->
+                <div id="file-preview-section" class="file-preview-section" hidden>
+                  <div class="preview-header-bar">
+                    <div>
+                      <h4 class="preview-title">✨ 自動辨識候選項目（可自由勾選與微調）</h4>
+                      <p id="file-preview-summary" class="card-hint"></p>
+                    </div>
+                    <div class="preview-actions">
+                      <button type="button" id="btn-preview-select-all" class="btn btn-ghost btn-sm">☑️ 全選</button>
+                      <button type="button" id="btn-preview-deselect-all" class="btn btn-ghost btn-sm">⬜ 取消全選</button>
+                      <button type="button" id="btn-preview-clear" class="btn btn-ghost btn-sm">🗑️ 清空預覽</button>
+                      <button type="button" id="btn-commit-batch-tasks" class="btn btn-primary">
+                        ✅ 一鍵加入交接清冊（已選 0 筆）
+                      </button>
+                    </div>
+                  </div>
+                  <div id="file-preview-list" class="preview-task-list"></div>
+                </div>
+
+                <!-- 本組已上傳參考檔案清單（具檢視權限皆可下載） -->
+                <div id="unit-attachments-section" class="attachments-section">
+                  <div class="attachments-head">
+                    <h4 class="attachments-title">📁 本組已上傳參考檔案</h4>
+                    <span id="unit-attachments-count" class="sidebar-count-pill">0 份</span>
+                  </div>
+                  <div id="unit-attachments-list" class="attachments-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="panel-toolbar">
+                <div class="panel-heading-wrap">
+                  <h3 class="card-title">✅ 交接清冊（核心清單・不限筆數）</h3>
+                  <p class="card-hint">點擊每個項目左側的狀態按鈕，就能快速切換「待處理 → 交接中 → 已完成」。</p>
+                </div>
+                <div class="unit-quick-actions">
+                  <button type="button" id="btn-jump-smart-upload" class="btn btn-secondary">
+                    <span aria-hidden="true">📎</span> 上傳檔案自動辨識
+                  </button>
+                  <button type="button" id="btn-add-task" class="btn btn-primary btn-lg">
+                    <span aria-hidden="true">➕</span> 新增交接項目
+                  </button>
+                </div>
+              </div>
+
+              <div class="filter-bar" aria-label="搜尋與篩選交接項目">
+                <div class="search-input-wrap">
+                  <span class="search-icon" aria-hidden="true">🔍</span>
+                  <input type="search" id="filter-keyword" placeholder="搜尋項目名稱、存放位置或說明關鍵字...">
+                </div>
+                <select id="filter-category" aria-label="依分類篩選"><option value="">全部分類</option></select>
+                <select id="filter-status" aria-label="依狀態篩選"><option value="">全部狀態</option></select>
+                <select id="filter-priority" aria-label="依優先級篩選"><option value="">全部優先級</option></select>
+                <button type="button" id="btn-reset-filters" class="btn btn-ghost btn-sm">清除篩選</button>
+              </div>
+
+              <div id="tasks-filter-hint" class="filter-result-hint"></div>
+              <div id="task-list" class="task-list"></div>
+            </div>
+          </section>
+
+          <!-- 分頁二：學年行事曆提醒 -->
+          <section id="panel-calendar" class="tab-panel no-print" role="tabpanel" aria-labelledby="tab-btn-calendar" hidden>
+            <div class="card">
+              <div class="panel-heading-wrap">
+                <h3 class="card-title">📅 學年行事曆提醒（8 月 ～ 隔年 7 月）</h3>
+                <p class="card-hint">依照台灣學年度順序排列每月該辦的固定大事，幫助新接任同仁提早準備、不錯過申報期限。</p>
+              </div>
+
+              <form id="form-add-calendar" class="inline-form">
+                <label class="form-field form-field-sm">
+                  <span class="field-label">月份</span>
+                  <select id="cal-month" required>
+                    <option value="8">8 月（開學籌備）</option>
+                    <option value="9">9 月（上學期開學）</option>
+                    <option value="10">10 月</option>
+                    <option value="11">11 月</option>
+                    <option value="12">12 月</option>
+                    <option value="1">1 月（上學期末）</option>
+                    <option value="2">2 月（下學期開學）</option>
+                    <option value="3">3 月</option>
+                    <option value="4">4 月</option>
+                    <option value="5">5 月</option>
+                    <option value="6">6 月（畢業與期末）</option>
+                    <option value="7">7 月（暑假與交接）</option>
+                  </select>
+                </label>
+
+                <label class="form-field form-field-grow">
+                  <span class="field-label">重要事項名稱 *</span>
+                  <input type="text" id="cal-title" required placeholder="例如：填報學生平安保險、開學前教室消毒">
+                </label>
+
+                <label class="form-field form-field-grow">
+                  <span class="field-label">提醒說明</span>
+                  <input type="text" id="cal-note" placeholder="例如：每年 9/10 前需至校務系統送出">
+                </label>
+
+                <div class="form-submit-wrap">
+                  <button type="submit" class="btn btn-primary">➕ 新增提醒</button>
+                </div>
+              </form>
+
+              <div id="calendar-list" class="calendar-list"></div>
+            </div>
+          </section>
+
+          <!-- 分頁三：系統與物品清點 -->
+          <section id="panel-assets" class="tab-panel no-print" role="tabpanel" aria-labelledby="tab-btn-assets" hidden>
+            <div class="card">
+              <div class="panel-heading-wrap">
+                <h3 class="card-title">🔑 系統與物品清點</h3>
+                <p class="card-hint">集中盤點常用校務系統權限與實體鑰匙、職章、隨身碟、財產物品，點交完成就打勾。</p>
+              </div>
+
+              <div class="security-alert" role="note">
+                <div class="security-alert-icon" aria-hidden="true">🛡️</div>
+                <div>
+                  <strong>安全小提醒：請只記系統網址與權限移交方式，切勿存放明文密碼！</strong>
+                  <p>建議填寫如「請資訊組重設新帳號」、「透過自然人憑證登入」、「帳號紙本彌封於總務處鐵櫃」等安全移交方式。</p>
+                </div>
+              </div>
+
+              <form id="form-add-asset" class="inline-form">
+                <label class="form-field form-field-sm">
+                  <span class="field-label">類型</span>
+                  <select id="asset-type" required>
+                    <option value="系統">💻 系統</option>
+                    <option value="物品">🗝️ 物品</option>
+                  </select>
+                </label>
+
+                <label class="form-field form-field-grow">
+                  <span class="field-label">系統或物品名稱 *</span>
+                  <input type="text" id="asset-name" required placeholder="例如：校務行政系統、辦公室鐵櫃鑰匙 2 把">
+                </label>
+
+                <label class="form-field form-field-grow">
+                  <span class="field-label">系統網址或保管位置</span>
+                  <input type="text" id="asset-accessOrPlace" placeholder="例如：https://... 或 教務處左側第二個抽屜">
+                </label>
+
+                <label class="form-field form-field-grow">
+                  <span class="field-label">權限移交／點交說明</span>
+                  <input type="text" id="asset-handoffNote" placeholder="例如：請資訊組停用舊帳號並開通接任人權限">
+                </label>
+
+                <div class="form-submit-wrap">
+                  <button type="submit" class="btn btn-primary">➕ 新增項目</button>
+                </div>
+              </form>
+
+              <div id="asset-list" class="asset-list"></div>
+            </div>
+          </section>
+
+          <!-- 分頁四：重要聯絡窗口 -->
+          <section id="panel-contacts" class="tab-panel no-print" role="tabpanel" aria-labelledby="tab-btn-contacts" hidden>
+            <div class="card">
+              <div class="panel-heading-wrap">
+                <h3 class="card-title">📞 重要聯絡窗口</h3>
+                <p class="card-hint">把常用教育局承辦、水電維修、營養午餐廠商、家長代表、合作診所等資訊整理在這裡。</p>
+              </div>
+
+              <form id="form-add-contact" class="inline-form">
+                <label class="form-field">
+                  <span class="field-label">聯絡人／窗口名稱 *</span>
+                  <input type="text" id="contact-name" required placeholder="例如：陳小姐、王師傅">
+                </label>
+
+                <label class="form-field">
+                  <span class="field-label">單位／廠商</span>
+                  <input type="text" id="contact-org" placeholder="例如：教育局國教科、宏達水電行">
+                </label>
+
+                <label class="form-field">
+                  <span class="field-label">電話／分機</span>
+                  <input type="text" id="contact-phone" placeholder="例如：(02) 2345-6789 #105">
+                </label>
+
+                <label class="form-field form-field-grow">
+                  <span class="field-label">負責事項與備註</span>
+                  <input type="text" id="contact-note" placeholder="例如：冷氣與飲水機報修、平日上午聯絡較方便">
+                </label>
+
+                <div class="form-submit-wrap">
+                  <button type="submit" class="btn btn-primary">➕ 新增窗口</button>
+                </div>
+              </form>
+
+              <div id="contact-list" class="contact-list"></div>
+            </div>
+          </section>
+
+          <!-- 分頁五：交接總覽與 A4 列印簽收 -->
+          <section id="panel-summary" class="tab-panel print-container" role="tabpanel" aria-labelledby="tab-btn-summary" hidden>
+            <div class="card summary-actions-card no-print">
+              <div>
+                <h3 class="card-title">🖨️ 本組交接總覽與 A4 列印簽收</h3>
+                <p class="card-hint">下方已自動彙整本組業務清冊、監交核閱紀錄與三方簽章欄，可直接列印或另存 PDF。</p>
+              </div>
+              <div class="summary-btn-group">
+                <button type="button" id="btn-print-sheet" class="btn btn-accent btn-lg">
+                  🖨️ 列印 A4 交接簽收單 / 另存 PDF
+                </button>
+                <button type="button" id="btn-copy-markdown" class="btn btn-secondary">
+                  📋 複製文字摘要 (.md)
+                </button>
+                <button type="button" id="btn-download-markdown" class="btn btn-secondary">
+                  ⬇️ 下載文字摘要 (.md)
+                </button>
+              </div>
+            </div>
+
+            <!-- 正式 A4 交接簽收清冊 -->
+            <article id="print-sheet" class="card print-sheet" aria-label="正式業務交接清冊與簽收單"></article>
+          </section>
+        </section>
+
+        <!-- ==================================================================
+             子視圖 C：系統管理中心（僅系統管理者可見）
+             ================================================================== -->
+        <section id="view-admin" class="workspace-view no-print" hidden aria-label="系統管理中心">
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h2 class="card-title">⚙️ 系統管理中心（僅系統管理者專屬）</h2>
+                <p class="card-hint">管理全校帳號與雙重身份權限、維護全校 7 大處室（含校長室、輔導處與附設幼兒園）底下組別架構，以及下載／還原全校安全備份檔。</p>
+              </div>
+              <button type="button" id="btn-admin-backup" class="btn btn-secondary">
+                💾 下載全校備份 (.json)
+              </button>
+            </div>
+
+            <div class="admin-subtabs" role="tablist">
+              <button type="button" class="admin-subtab-btn active" data-admin-tab="users" aria-selected="true">
+                👥 帳號與雙重身份權限
+              </button>
+              <button type="button" class="admin-subtab-btn" data-admin-tab="org" aria-selected="false">
+                🏛️ 學校資訊與處組架構
+              </button>
+            </div>
+          </div>
+
+          <!-- 管理者子分頁一：帳號與雙重身份管理 -->
+          <div id="admin-panel-users" class="card">
+            <div class="panel-toolbar">
+              <div class="panel-heading-wrap">
+                <h3 class="card-title">👥 校內帳號與身份權限管理</h3>
+                <p class="card-hint">每位同仁可設定 <strong>1 至 2 種身份</strong>（例如兼任兩處室組長或業務交接過渡期），系統將自動聯集權限並嚴格隔離其他未授權處組。</p>
+              </div>
+              <button type="button" id="btn-admin-add-user" class="btn btn-primary btn-lg">
+                ➕ 新增校內帳號
+              </button>
+            </div>
+
+            <div class="sheet-table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>帳號</th>
+                    <th>姓名</th>
+                    <th>所屬身份（最多 2 種）</th>
+                    <th>狀態</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-users-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 管理者子分頁二：學校設定與處組架構 -->
+          <div id="admin-panel-org" class="admin-org-stack" hidden>
+            <div class="card">
+              <div class="card-header-row">
+                <div>
+                  <h3 class="card-title">🏫 學校名稱、學年度與全校備份還原</h3>
+                  <p class="card-hint">修改全校基本資訊，或透過全校備份檔 (.json) 安全還原學校與各處組業務資料（不覆蓋登入帳號密碼）。</p>
+                </div>
+                <div class="unit-quick-actions">
+                  <button type="button" id="btn-admin-restore" class="btn btn-danger-outline btn-sm">
+                    ⬆️ 還原全校備份 (.json)
+                  </button>
+                  <input type="file" id="input-admin-restore-file" accept=".json,application/json" hidden>
+                </div>
+              </div>
+              <form id="form-admin-school" class="inline-form" style="margin-top: 14px; margin-bottom: 0;">
+                <label class="form-field form-field-grow">
+                  <span class="field-label">學校／幼兒園名稱 *</span>
+                  <input type="text" id="admin-school-name" required placeholder="例如：幸福國民中小學暨附設幼兒園">
+                </label>
+
+                <label class="form-field form-field-sm">
+                  <span class="field-label">學年度 *</span>
+                  <input type="text" id="admin-school-year" required placeholder="例如：115學年度">
+                </label>
+
+                <div class="form-submit-wrap">
+                  <button type="submit" class="btn btn-primary">💾 更新學校設定</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="panel-toolbar">
+                <div class="panel-heading-wrap">
+                  <h3 class="card-title">🏛️ 6 大處室與組別／班級管理</h3>
+                  <p class="card-hint">可在各處室（含 🏛️ 校長室、💛 輔導處、🧸 附設幼兒園）底下新增、更名或刪除組別；新增時可一鍵帶入台灣校園實務建議清單。</p>
+                </div>
+                <button type="button" id="btn-admin-add-unit" class="btn btn-primary">
+                  ➕ 新增組別／班級
+                </button>
+              </div>
+
+              <div id="admin-org-depts" class="admin-org-grid"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 無任何可見組別時的友善提示 -->
+        <section id="view-empty-access" class="card no-print" hidden>
+          <div class="empty-state">
+            <div class="empty-state-icon" aria-hidden="true">🔐</div>
+            <p class="empty-state-title">目前帳號尚未分配可存取的處室組別</p>
+            <p class="empty-state-desc">請聯絡「系統管理者」為您的帳號指派所屬處室組別，或由移交人將您指定為該組交接人員。</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       彈窗集合（列印時一律隱藏）
+       ======================================================================== -->
+
+  <!-- 彈窗 1：新增 / 編輯交接項目 -->
+  <div id="modal-task" class="modal-backdrop no-print" hidden role="dialog" aria-modal="true" aria-labelledby="modal-task-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="modal-task-title" class="modal-title">➕ 新增交接項目</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modal-task" aria-label="關閉視窗">✕</button>
+      </div>
+      <form id="form-task">
+        <input type="hidden" id="task-id">
+        <div class="modal-body form-stack">
+          <label class="form-field">
+            <span class="field-label">交接項目名稱 *</span>
+            <input type="text" id="task-title" required placeholder="例如：移交本學期學生健康檢查與特殊過敏名單">
+          </label>
+
+          <div class="form-row-3">
+            <label class="form-field">
+              <span class="field-label">項目分類</span>
+              <select id="task-category"></select>
+            </label>
+            <label class="form-field">
+              <span class="field-label">重要程度</span>
+              <select id="task-priority"></select>
+            </label>
+            <label class="form-field">
+              <span class="field-label">目前進度</span>
+              <select id="task-status"></select>
+            </label>
+          </div>
+
+          <label class="form-field">
+            <span class="field-label">檔案／物品存放位置</span>
+            <input type="text" id="task-location" placeholder="例如：學校共用槽 D:\教務處\115註冊組、辦公室藍色資料夾">
+          </label>
+
+          <label class="form-field">
+            <span class="field-label">承辦說明與注意事項</span>
+            <textarea id="task-detail" rows="4" placeholder="請用白話寫下辦理步驟、截止時間、容易漏掉的眉角..."></textarea>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-task">取消</button>
+          <button type="submit" class="btn btn-primary">💾 儲存項目</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 彈窗 2：自行修改密碼 -->
+  <div id="modal-change-password" class="modal-backdrop no-print" hidden role="dialog" aria-modal="true" aria-labelledby="modal-chpwd-title">
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h2 id="modal-chpwd-title" class="modal-title">🔑 修改登入密碼</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modal-change-password" aria-label="關閉視窗">✕</button>
+      </div>
+      <form id="form-change-password">
+        <div class="modal-body form-stack">
+          <p class="card-hint" style="margin:0;">密碼修改成功後，其他電腦或手機上的舊登入狀態會自動登出以確保安全。</p>
+          <label class="form-field">
+            <span class="field-label">目前舊密碼 *</span>
+            <input type="password" id="chpwd-old" autocomplete="current-password" required>
+          </label>
+          <label class="form-field">
+            <span class="field-label">新密碼（至少 6 碼）*</span>
+            <input type="password" id="chpwd-new" autocomplete="new-password" minlength="6" required>
+          </label>
+          <label class="form-field">
+            <span class="field-label">再次確認新密碼 *</span>
+            <input type="password" id="chpwd-confirm" autocomplete="new-password" minlength="6" required>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-change-password">取消</button>
+          <button type="submit" class="btn btn-primary">💾 確認更新密碼</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 彈窗 3：系統管理者新增／編輯帳號與雙重身份 -->
+  <div id="modal-admin-user" class="modal-backdrop no-print" hidden role="dialog" aria-modal="true" aria-labelledby="modal-admin-user-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="modal-admin-user-title" class="modal-title">➕ 新增校內帳號</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modal-admin-user" aria-label="關閉視窗">✕</button>
+      </div>
+      <form id="form-admin-user">
+        <input type="hidden" id="admin-user-id">
+        <div class="modal-body form-stack">
+          <div class="form-row-2">
+            <label class="form-field">
+              <span class="field-label">登入帳號 *</span>
+              <input type="text" id="admin-user-username" required placeholder="例如：chen_teach（英文數字）">
+            </label>
+            <label class="form-field">
+              <span class="field-label">顯示姓名 *</span>
+              <input type="text" id="admin-user-displayName" required placeholder="例如：陳小明 老師">
+            </label>
+          </div>
+
+          <label id="admin-user-password-wrap" class="form-field">
+            <span class="field-label">初始密碼（至少 6 碼）*</span>
+            <input type="password" id="admin-user-password" minlength="6" placeholder="請設定初始密碼，提醒同仁登入後修改">
+          </label>
+
+          <!-- 身份一（必填） -->
+          <fieldset class="identity-fieldset">
+            <legend>🎖️ 身份一（必填）</legend>
+            <div class="form-row-3">
+              <label class="form-field">
+                <span class="field-label">職務角色</span>
+                <select id="id1-role" required>
+                  <option value="admin">系統管理者（全校最高）</option>
+                  <option value="principal">校長（全校業務）</option>
+                  <option value="director">主任（所屬處室全體）</option>
+                  <option value="section_chief" selected>組長（所屬組別）</option>
+                  <option value="teacher">教師（班級／幼兒園）</option>
+                </select>
+              </label>
+              <label id="id1-dept-wrap" class="form-field">
+                <span class="field-label">所屬處室</span>
+                <select id="id1-dept"></select>
+              </label>
+              <label id="id1-unit-wrap" class="form-field">
+                <span class="field-label">所屬組別／班級</span>
+                <select id="id1-unit"></select>
+              </label>
+            </div>
+          </fieldset>
+
+          <!-- 身份二（選填，雙重身份） -->
+          <fieldset class="identity-fieldset">
+            <legend>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="id2-enabled">
+                <span>🎖️ 同時具備第二種身份（選填，支援跨處室雙重身份）</span>
+              </label>
+            </legend>
+            <div id="id2-fields-wrap" class="form-row-3" hidden>
+              <label class="form-field">
+                <span class="field-label">第二職務角色</span>
+                <select id="id2-role">
+                  <option value="admin">系統管理者</option>
+                  <option value="principal">校長</option>
+                  <option value="director">主任</option>
+                  <option value="section_chief" selected>組長</option>
+                  <option value="teacher">教師</option>
+                </select>
+              </label>
+              <label id="id2-dept-wrap" class="form-field">
+                <span class="field-label">所屬處室</span>
+                <select id="id2-dept"></select>
+              </label>
+              <label id="id2-unit-wrap" class="form-field">
+                <span class="field-label">所屬組別／班級</span>
+                <select id="id2-unit"></select>
+              </label>
+            </div>
+          </fieldset>
+
+          <label class="checkbox-inline">
+            <input type="checkbox" id="admin-user-active" checked>
+            <span>啟用此帳號（取消勾選即停用並自動踢出舊登入）</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-admin-user">取消</button>
+          <button type="submit" class="btn btn-primary">💾 儲存帳號設定</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 彈窗 4：系統管理者重設同仁密碼 -->
+  <div id="modal-admin-reset-pwd" class="modal-backdrop no-print" hidden role="dialog" aria-modal="true" aria-labelledby="modal-reset-pwd-title">
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h2 id="modal-reset-pwd-title" class="modal-title">🔑 重設同仁密碼</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modal-admin-reset-pwd" aria-label="關閉視窗">✕</button>
+      </div>
+      <form id="form-admin-reset-pwd">
+        <input type="hidden" id="reset-pwd-user-id">
+        <div class="modal-body form-stack">
+          <p id="reset-pwd-target-label" class="card-hint" style="margin:0;"></p>
+          <label class="form-field">
+            <span class="field-label">新密碼（至少 6 碼）*</span>
+            <input type="password" id="reset-pwd-new" minlength="6" required placeholder="請輸入新密碼">
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-admin-reset-pwd">取消</button>
+          <button type="submit" class="btn btn-primary">🔑 確認重設密碼</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 彈窗 5：系統管理者新增／編輯組別 -->
+  <div id="modal-admin-unit" class="modal-backdrop no-print" hidden role="dialog" aria-modal="true" aria-labelledby="modal-admin-unit-title">
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h2 id="modal-admin-unit-title" class="modal-title">➕ 新增組別／班級</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modal-admin-unit" aria-label="關閉視窗">✕</button>
+      </div>
+      <form id="form-admin-unit">
+        <input type="hidden" id="admin-unit-id">
+        <div class="modal-body form-stack">
+          <label class="form-field">
+            <span class="field-label">所屬處室 *</span>
+            <select id="admin-unit-dept" required></select>
+          </label>
+
+          <label class="form-field">
+            <span class="field-label">組別／班級名稱 *</span>
+            <input type="text" id="admin-unit-name" required placeholder="例如：資訊組、五年三班導師、中班教保組">
+          </label>
+
+          <label class="form-field">
+            <span class="field-label">業務簡介（選填）</span>
+            <input type="text" id="admin-unit-desc" placeholder="例如：負責資訊設備、校網與帳號權限管理">
+          </label>
+
+          <label id="admin-unit-preset-wrap" class="checkbox-inline">
+            <input type="checkbox" id="admin-unit-preset" checked>
+            <span>自動帶入該處室的台灣校園實務預設交接清單</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-admin-unit">取消</button>
+          <button type="submit" class="btn btn-primary">💾 儲存組別</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 友善中文通知 Toast -->
+  <div id="toast-container" class="toast-container no-print" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

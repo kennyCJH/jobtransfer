@@ -1,0 +1,35 @@
+# 環境變數與機敏憑證
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+secrets*.json
+
+# 作業系統與編輯器暫存
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.tmp
+*.bak
+*.log
+
+# Node.js 產物
+node_modules/
+coverage/
+
+# 校內執行期資料庫、備份與上傳附件（嚴禁推送至 GitHub）
+data/*.json
+data/*.bak
+data/uploads/
+*.sqlite
+*.sqlite3
+*.db
+
+# 外部克隆之獨立子倉庫（排除避免誤推或產生 broken gitlink）
+onestack-team/
+.agent/skills/onestack-team/
