@@ -27,6 +27,7 @@ const TEST_FILES = [
   'tests/rbac-auth-db.test.mjs',
   'tests/file-parser.test.mjs',
   'tests/e2e-v2.test.mjs',
+  'tests/static-demo.test.mjs',
 ];
 
 function collectJsFiles(dirRelative) {

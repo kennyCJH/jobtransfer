@@ -144,7 +144,16 @@
     // ------------------------------------------------------------------------
     function updateSyncStatus(text) {
       var el = document.getElementById('sync-status');
-      if (el) el.textContent = text || '☁️ 已同步 ' + formatNowTime();
+      if (!el) return;
+      if (text) {
+        el.textContent = text;
+        return;
+      }
+      if (api.isStaticDemoMode && api.isStaticDemoMode()) {
+        el.textContent = '💾 瀏覽器本機儲存 ' + formatNowTime();
+      } else {
+        el.textContent = '☁️ 已同步 ' + formatNowTime();
+      }
     }
 
     function openModal(id) {
