@@ -40,3 +40,8 @@
 12. **Windows 檔名黑名單與下載檔名必須先剝除尾端空白與句點**
     - **情境**：Windows 會自動忽略檔名尾端句點，`payload.exe.` 可繞過簡易副檔名檢查。
     - **下次做法**：在副檔名判定與檔名清洗前一律 `.replace(/[\s.]+$/, '')`。
+
+## 雲端儲存與 Render 部署教訓
+13. **Supabase 後台 Data API 網址帶 `/rest/v1`，串接 Storage API 必須自動剝除路徑尾碼**
+    - **情境**：使用者從 Supabase 新版「Data API」頁面複製 `https://<ref>.supabase.co/rest/v1` 填入 `SUPABASE_URL`，導致呼叫 Storage API 變成 `/rest/v1/storage/v1/bucket` 並收到 PostgREST `HTTP 404 PGRST125`。
+    - **下次做法**：在 `normalizeSupabaseBaseUrl()` 主動剝除 `/rest/v1`、`/storage/v1(/s3)`、`/auth/v1` 並將 `*.storage.supabase.co` 轉回 `*.supabase.co`。

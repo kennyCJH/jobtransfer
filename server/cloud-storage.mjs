@@ -11,6 +11,21 @@ const DEFAULT_BUCKET = 'handover-files';
 const DEFAULT_MAX_FILE_BYTES = 20 * 1024 * 1024; // 20MB
 
 /**
+ * 自動正規化使用者從 Supabase 後台各頁面複製的網址：
+ * - 移除尾端 /rest/v1、/storage/v1、/storage/v1/s3、/auth/v1
+ * - 將 *.storage.supabase.co 還原為 *.supabase.co
+ * @param {string} rawUrl
+ * @returns {string}
+ */
+export function normalizeSupabaseBaseUrl(rawUrl) {
+  let cleaned = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return '';
+  cleaned = cleaned.replace(/\/+(?:rest|storage|auth)\/v1(?:\/s3)?$/i, '');
+  cleaned = cleaned.replace(/^https:\/\/([a-z0-9-]+)\.storage\.supabase\.co$/i, 'https://$1.supabase.co');
+  return cleaned.replace(/\/+$/, '');
+}
+
+/**
  * 嚴格驗證並正規化物件鍵路徑，防止路徑穿越與非法字元
  * @param {string} objectPath
  * @returns {string}
@@ -69,7 +84,7 @@ export function createCloudStorage(options = {}) {
       ? options.bucket
       : process.env.SUPABASE_BUCKET || DEFAULT_BUCKET;
 
-  const baseUrl = String(rawUrl || '').trim().replace(/\/+$/, '');
+  const baseUrl = normalizeSupabaseBaseUrl(rawUrl);
   const serviceRoleKey = String(rawKey || '').trim();
   const bucket = String(rawBucket || DEFAULT_BUCKET).trim() || DEFAULT_BUCKET;
   const fetchFn = typeof options.fetchImpl === 'function' ? options.fetchImpl : globalThis.fetch;

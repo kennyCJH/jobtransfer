@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer, prepareCloudDatabase } from '../server.mjs';
-import { createCloudStorage, normalizeCloudObjectPath } from '../server/cloud-storage.mjs';
+import { createCloudStorage, normalizeCloudObjectPath, normalizeSupabaseBaseUrl } from '../server/cloud-storage.mjs';
 
 function createMockSupabaseFetch(expectedKey = 'svc-secret-123') {
   const buckets = new Map();
@@ -181,6 +181,13 @@ function invokeServer(server, method, urlPath, { cookie = '', body = null } = {}
     }
   });
 }
+
+test('cloud-storage: Supabase 網址正規化應相容 /rest/v1、/storage/v1/s3 與 *.storage.supabase.co', () => {
+  assert.equal(normalizeSupabaseBaseUrl('https://abc123.supabase.co/'), 'https://abc123.supabase.co');
+  assert.equal(normalizeSupabaseBaseUrl('https://abc123.supabase.co/rest/v1'), 'https://abc123.supabase.co');
+  assert.equal(normalizeSupabaseBaseUrl('https://abc123.supabase.co/rest/v1/'), 'https://abc123.supabase.co');
+  assert.equal(normalizeSupabaseBaseUrl('https://abc123.storage.supabase.co/storage/v1/s3'), 'https://abc123.supabase.co');
+});
 
 test('cloud-storage: 路徑正規化應阻擋路徑穿越、空字元與冒號', () => {
   assert.equal(normalizeCloudObjectPath('uploads/unit-a/test.pdf'), 'uploads/unit-a/test.pdf');
